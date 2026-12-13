@@ -28,7 +28,7 @@ const solar = new SolarInverter(settings);
 
 const node = await createServerNode({
     id: "solar-inverter",
-    name: "Simulated Solar Inverter",
+    name: "Simulated Solar + Battery",
     productId: 0x8004,
     deviceType: SolarPowerDevice.deviceType,
     port: MATTER_PORT,
