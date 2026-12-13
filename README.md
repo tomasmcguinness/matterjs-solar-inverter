@@ -48,11 +48,12 @@ The **Settings** tab shows the QR code and the fabrics the device belongs to. It
 
 | Endpoint | Device types | Clusters |
 |---|---|---|
-| 1 | Solar Power (0x0017) + Power Source (0x0011) + Electrical Sensor (0x0510) + Device Energy Management (0x050D) | Identify, Power Source (Wired AC), Electrical Power Measurement (AC output, **negative** while generating), Electrical Energy Measurement (exported), Power Topology (Tree), Device Energy Management (PowerForecastReporting, `esaType` SolarPv), Device Energy Management Mode |
-| 2, child of 1 | Electrical Sensor (0x0510), the PV string | Electrical Power Measurement (DC), Power Topology, User Label |
-| 3, child of 1 | Battery Storage (0x0018) + Power Source (0x0011) + Electrical Sensor (0x0510) + Device Energy Management (0x050D) | Identify, Power Source (Battery, Rechargeable: `batPercentRemaining`, `batChargeState`, `batChargeLevel`), Electrical Power Measurement (**positive** while charging, **negative** while discharging), Electrical Energy Measurement (imported = charged, exported = discharged), Power Topology, Device Energy Management (PowerForecastReporting, `esaType` BatteryStorage), Device Energy Management Mode |
+| 1 | Solar Power (0x0017) + Power Source (0x0011) + Electrical Sensor (0x0510) + Device Energy Management (0x050D) | Descriptor (tag Grid), Identify, Power Source (Wired AC), Electrical Power Measurement (AC output, **negative** while generating), Electrical Energy Measurement (exported), Power Topology (Tree), Device Energy Management (PowerForecastReporting, `esaType` SolarPv), Device Energy Management Mode |
+| 2, child of 1 | Electrical Sensor (0x0510), the PV string | Descriptor (tags Solar, One), Electrical Power Measurement (DC), Electrical Energy Measurement (exported), Power Topology, User Label |
+| 3, child of 1 | Battery Storage (0x0018) + Power Source (0x0011) + Electrical Sensor (0x0510) + Device Energy Management (0x050D), the battery's AC side | Descriptor (tag Grid), Identify, Power Source (Wired AC), Electrical Power Measurement (AC, **positive** while charging, **negative** while discharging), Electrical Energy Measurement (imported = charged, exported = discharged), Power Topology (Tree), Device Energy Management (PowerForecastReporting, `esaType` BatteryStorage), Device Energy Management Mode |
+| 4, child of 3 | Power Source (0x0011) + Electrical Sensor (0x0510), the DC battery pack | Descriptor (tag Battery), Power Source (Battery, Rechargeable: `batPercentRemaining`, `batChargeState`, `batChargeLevel`, `batTimeRemaining`, `batTimeToFullCharge`), Electrical Power Measurement (DC, same signs as endpoint 3), Electrical Energy Measurement, Power Topology |
 
-This matches the layout matter-esp32-home-energy-manager looks for: a Solar Power endpoint whose child with a Power Source is the battery, and whose other Electrical Sensor child is a PV string.
+The battery is a child of the Solar Power endpoint, the layout matter-esp32-home-energy-manager looks for. Battery Storage needs a Power Source and an Electrical Sensor on each side of the battery inverter, and one Power Source cannot be both Wired and Battery, so the state of charge is on endpoint 4 while the AC power is on endpoint 3. Conversion losses are not simulated: both sides carry the same flow.
 
 ## Model
 
