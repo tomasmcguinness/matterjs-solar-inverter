@@ -1,4 +1,4 @@
-import { DeviceTypeId, Endpoint, EndpointNumber, ServerNode } from "@matter/main";
+import { CommonNumberTag, DeviceTypeId, Endpoint, EndpointNumber, PowerSourceTag, ServerNode } from "@matter/main";
 import { DescriptorServer } from "@matter/main/behaviors/descriptor";
 import { DeviceEnergyManagementServer } from "@matter/main/behaviors/device-energy-management";
 import { ElectricalPowerMeasurementServer } from "@matter/main/behaviors/electrical-power-measurement";
@@ -25,19 +25,33 @@ import {
     powerMeasurementState,
     powerValues,
 } from "../shared/energy.js";
-import { SolarInverter } from "../sim/solar.js";
+import { MAX_SOC, MIN_SOC, SolarInverter } from "../sim/solar.js";
 
 /** DEM reporting a 24 h forecast only: neither the inverter nor the battery accepts adjustments. */
 const ForecastDemServer = DeviceEnergyManagementServer.with("PowerForecastReporting");
 const DcPowerMeasurementServer = ElectricalPowerMeasurementServer.with("DirectCurrent");
 const BatteryPowerSourceServer = PowerSourceServer.with("Battery", "Rechargeable");
 const WiredPowerSourceServer = PowerSourceServer.with("Wired");
+const TaggedDescriptorServer = DescriptorServer.with("TagList");
 
 const deviceType = (type: { deviceType: number; deviceRevision: number }) => ({ deviceType: DeviceTypeId(type.deviceType), revision: type.deviceRevision });
 
 /** Nominal battery pack voltage. */
 const BATTERY_VOLTAGE_MV = 51_200;
 const DC_STRING_VOLTAGE_MV = 380_000;
+
+/** Seconds until the battery reaches its floor (discharging) or full charge (charging); null when idle. */
+function batteryTimes(capacityWh: number, socPercent: number, batteryW: number) {
+    if (batteryW < -1) {
+        const availableWh = Math.max(0, (capacityWh * (socPercent - MIN_SOC)) / 100);
+        return { batTimeRemaining: Math.round((availableWh * 3600) / -batteryW), batTimeToFullCharge: null };
+    }
+    if (batteryW > 1) {
+        const roomWh = Math.max(0, (capacityWh * (MAX_SOC - socPercent)) / 100);
+        return { batTimeRemaining: null, batTimeToFullCharge: Math.round((roomWh * 3600) / batteryW) };
+    }
+    return { batTimeRemaining: null, batTimeToFullCharge: null };
+}
 
 function demState(esaType: DeviceEnergyManagement.EsaType, absMinPowerW: number, absMaxPowerW: number, forecast: DeviceEnergyManagement.Forecast | null) {
     return {
@@ -64,7 +78,7 @@ export async function addEndpoints(node: ServerNode, solar: SolarInverter) {
 
     const inverter = new Endpoint(
         SolarPowerDevice.with(
-            DescriptorServer,
+            TaggedDescriptorServer,
             IdentifyServer,
             WiredPowerSourceServer,
             PowerMeasurementServer,
@@ -83,6 +97,8 @@ export async function addEndpoints(node: ServerNode, solar: SolarInverter) {
                     deviceType(ElectricalSensorEndpoint),
                     deviceType(DeviceEnergyManagementEndpoint),
                 ],
+                // The Power Source connected to premises wiring is tagged Grid (Device Library §14.3).
+                tagList: [PowerSourceTag.Grid],
             },
             powerSource: {
                 status: PowerSource.PowerSourceStatus.Active,
@@ -101,15 +117,24 @@ export async function addEndpoints(node: ServerNode, solar: SolarInverter) {
     await node.add(inverter);
 
     const pvString = new Endpoint(
-        ElectricalSensorEndpoint.with(DcPowerMeasurementServer, NodePowerTopologyServer, UserLabelServer),
+        ElectricalSensorEndpoint.with(
+            TaggedDescriptorServer,
+            DcPowerMeasurementServer,
+            EnergyMeasurementServer,
+            NodePowerTopologyServer,
+            UserLabelServer,
+        ),
         {
             id: "pv-string",
             number: 2,
+            // Solar Power's Electrical Sensor children are tagged Solar plus a number telling strings apart.
+            descriptor: { tagList: [PowerSourceTag.Solar, CommonNumberTag.One] },
             electricalPowerMeasurement: {
                 ...powerMeasurementState(-arrayW, 0),
                 powerMode: ElectricalPowerMeasurement.PowerMode.Dc,
                 voltage: DC_STRING_VOLTAGE_MV,
             },
+            electricalEnergyMeasurement: energyMeasurementState(),
             powerTopology: {},
             userLabel: { labelList: [{ label: "string", value: "Roof array" }] },
         },
@@ -152,6 +177,10 @@ export async function addEndpoints(node: ServerNode, solar: SolarInverter) {
                 batChargeState: PowerSource.BatChargeState.IsNotCharging,
                 batFunctionalWhileCharging: true,
                 batChargingCurrent: 0,
+                batTimeRemaining: null,
+                batTimeToFullCharge: null,
+                activeBatFaults: [],
+                activeBatChargeFaults: [],
                 endpointList: [EndpointNumber(3)],
             },
             electricalPowerMeasurement: powerMeasurementState(-batteryMaxW, batteryMaxW),
@@ -192,6 +221,7 @@ export function bindEndpoints(solar: SolarInverter, endpoints: { inverter: Endpo
                         ? PowerSource.BatChargeState.IsAtFullCharge
                         : PowerSource.BatChargeState.IsNotCharging,
                 batChargingCurrent: Math.max(0, Math.round((batteryW * 1e6) / BATTERY_VOLTAGE_MV)),
+                ...batteryTimes(s.batteryCapacityWh, s.socPercent, batteryW),
             },
         } as never);
 
@@ -211,6 +241,12 @@ export function bindEndpoints(solar: SolarInverter, endpoints: { inverter: Endpo
         if (now - lastEnergyPush > 10_000) {
             lastEnergyPush = now;
             await inverter.act(agent => {
+                agent.get(EnergyMeasurementServer).setMeasurement({
+                    cumulativeEnergy: { imported: { energy: 0 }, exported: { energy: Math.round(s.solarExportedWh * 1000) } },
+                });
+            });
+            // The single PV string produces everything the inverter exports.
+            await pvString.act(agent => {
                 agent.get(EnergyMeasurementServer).setMeasurement({
                     cumulativeEnergy: { imported: { energy: 0 }, exported: { energy: Math.round(s.solarExportedWh * 1000) } },
                 });
