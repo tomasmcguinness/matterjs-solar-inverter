@@ -6,6 +6,13 @@ import { nowUnixS } from "../shared/time.js";
 
 const { ForecastUpdateReason } = DeviceEnergyManagement;
 
+/** An external power adjustment (DEM PowerAdjustRequest) in force on the inverter or the battery. */
+export interface PowerAdjustment {
+    /** Solar: the most the array may generate. Battery: the flow to hold, positive charging. */
+    watts: number;
+    reason: DeviceEnergyManagement.ForecastUpdateReason;
+}
+
 /** Daylight hours for the clear-sky curve (local time). */
 export const SUNRISE_HOUR = 7;
 export const SUNSET_HOUR = 19;
@@ -60,6 +67,8 @@ export class SolarInverter extends EventEmitter {
     #lastForecastS = 0;
     #forecastHour = -1;
     #timer?: NodeJS.Timeout;
+    #solarAdjustment: PowerAdjustment | null = null;
+    #batteryAdjustment: PowerAdjustment | null = null;
 
     constructor(readonly settings: Settings<SolarSettings>) {
         super();
@@ -126,6 +135,22 @@ export class SolarInverter extends EventEmitter {
         this.#changed(true);
     }
 
+    /** Caps solar generation at adjustment.watts, or lifts the cap with null. */
+    adjustSolar(adjustment: PowerAdjustment | null) {
+        this.#solarAdjustment = adjustment;
+        this.lastMessage = adjustment ? `Solar output limited to ${Math.round(adjustment.watts)} W` : "Solar limit lifted";
+        this.#changed(true);
+    }
+
+    /** Holds the battery at adjustment.watts (positive charging), or returns it to self-consumption with null. */
+    adjustBattery(adjustment: PowerAdjustment | null) {
+        this.#batteryAdjustment = adjustment;
+        this.lastMessage = adjustment
+            ? `Battery held at ${Math.round(adjustment.watts)} W (${adjustment.watts >= 0 ? "charging" : "discharging"})`
+            : "Battery back to self-consumption";
+        this.#changed(true);
+    }
+
     setSpeed(speed: number) {
         this.settings.update({ speed: Math.max(1, Math.min(600, speed)) });
         this.emit("change");
@@ -133,6 +158,7 @@ export class SolarInverter extends EventEmitter {
 
     factoryReset() {
         this.settings.reset();
+        this.#solarAdjustment = this.#batteryAdjustment = null;
         this.solarForecastId = this.batteryForecastId = 0;
         this.lastMessage = "Factory reset";
         this.#changed(true);
@@ -158,8 +184,11 @@ export class SolarInverter extends EventEmitter {
     /** Updates instantaneous flows and integrates the battery over dtS simulated seconds. */
     #update(dtS: number) {
         const s = this.settings.value;
-        const generation = s.auto ? this.clearSkyW() : s.manualSolarW;
-        const { batteryW } = this.#batteryFlow(generation - s.houseLoadW, s.socPercent, dtS || 1);
+        const available = s.auto ? this.clearSkyW() : s.manualSolarW;
+        const generation = this.#solarAdjustment ? Math.min(available, Math.max(0, this.#solarAdjustment.watts)) : available;
+        const { batteryW } = this.#batteryAdjustment
+            ? this.#heldBatteryFlow(this.#batteryAdjustment.watts, s.socPercent, dtS || 1)
+            : this.#batteryFlow(generation - s.houseLoadW, s.socPercent, dtS || 1);
 
         this.solarW = generation;
         this.batteryW = batteryW;
@@ -189,6 +218,17 @@ export class SolarInverter extends EventEmitter {
         }
         const availableWh = (batteryCapacityWh * (socPercent - MIN_SOC)) / 100;
         return { batteryW: -Math.max(0, Math.min(-surplusW, batteryMaxW, (availableWh * 3600) / dtS)) };
+    }
+
+    /** Battery power held at a setpoint (positive charging), limited by rate and remaining capacity. */
+    #heldBatteryFlow(setpointW: number, socPercent: number, dtS: number) {
+        const { batteryCapacityWh, batteryMaxW } = this.settings.value;
+        if (setpointW > 0) {
+            const roomWh = Math.max(0, (batteryCapacityWh * (MAX_SOC - socPercent)) / 100);
+            return { batteryW: Math.min(setpointW, batteryMaxW, (roomWh * 3600) / dtS) };
+        }
+        const availableWh = Math.max(0, (batteryCapacityWh * (socPercent - MIN_SOC)) / 100);
+        return { batteryW: -Math.min(-setpointW, batteryMaxW, (availableWh * 3600) / dtS) };
     }
 
     /** Hourly solar (negative) and battery forecasts for the next 24 h, starting at the current hour. */
@@ -225,14 +265,14 @@ export class SolarInverter extends EventEmitter {
             steps: solar,
             startUnixS,
             elapsedS: now - startUnixS,
-            reason: ForecastUpdateReason.InternalOptimization,
+            reason: this.#solarAdjustment?.reason ?? ForecastUpdateReason.InternalOptimization,
         });
         this.#batteryForecast = buildForecast({
             forecastId: ++this.batteryForecastId,
             steps: battery,
             startUnixS,
             elapsedS: now - startUnixS,
-            reason: ForecastUpdateReason.InternalOptimization,
+            reason: this.#batteryAdjustment?.reason ?? ForecastUpdateReason.InternalOptimization,
         });
     }
 
@@ -265,6 +305,8 @@ export class SolarInverter extends EventEmitter {
             batteryChargedKWh: s.batteryChargedWh / 1000,
             batteryDischargedKWh: s.batteryDischargedWh / 1000,
             speed: s.speed,
+            solarLimitW: this.#solarAdjustment ? Math.round(this.#solarAdjustment.watts) : null,
+            batterySetpointW: this.#batteryAdjustment ? Math.round(this.#batteryAdjustment.watts) : null,
             message: this.lastMessage,
             solarForecast: summarise(this.#solarForecast),
             batteryForecast: summarise(this.#batteryForecast),
