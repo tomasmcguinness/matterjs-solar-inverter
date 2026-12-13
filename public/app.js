@@ -4,12 +4,30 @@ initSettings({ speedHelp: "Speeds up battery charging and discharging. Solar fol
 
 $("auto").addEventListener("change", e => act("setAuto", { auto: e.target.checked }));
 bindSlider("solar", "solarValue", v => formatPower(v), v => act("setSolar", { watts: v }));
-bindSlider("soc", "socValue", v => `${v} %`, v => act("setSoc", { percent: v }));
 bindSlider("house", "houseValue", v => formatPower(v), v => act("setHouseLoad", { watts: v }));
 
 function bindSlider(id, valueId, format, onChange) {
     $(id).addEventListener("input", e => ($(valueId).textContent = format(Number(e.target.value))));
     $(id).addEventListener("change", e => onChange(Number(e.target.value)));
+}
+
+/** Builds one state-of-charge slider per battery pack the first time the pack count is known. */
+function ensurePackSliders(packs) {
+    const container = $("packSliders");
+    if (container.childElementCount === packs.length) return;
+    container.replaceChildren(
+        ...packs.map((pack, i) => {
+            const row = document.createElement("div");
+            row.innerHTML = `
+                <label class="form-label d-flex justify-content-between" for="soc${i}">
+                    <span>Battery pack ${i + 1} charge <span class="text-body-secondary">(${(pack.capacityWh / 1000).toFixed(0)} kWh)</span></span>
+                    <span id="soc${i}Value" class="fw-semibold">–</span>
+                </label>
+                <input id="soc${i}" type="range" class="form-range" min="0" max="100" step="1">`;
+            return row;
+        }),
+    );
+    packs.forEach((_, i) => bindSlider(`soc${i}`, `soc${i}Value`, v => `${v} %`, v => act("setPackSoc", { index: i, percent: v })));
 }
 
 /** Sets a flow line's animation direction: fwd follows the drawn direction, rev opposes it. */
@@ -26,10 +44,13 @@ socket.on("state", s => {
     $("auto").checked = s.auto;
     $("solar").max = String(s.arrayW);
     setIfIdle($("solar"), String(s.solarW));
-    setIfIdle($("soc"), String(Math.round(s.socPercent)));
+    ensurePackSliders(s.packs);
+    s.packs.forEach((pack, i) => {
+        setIfIdle($(`soc${i}`), String(Math.round(pack.socPercent)));
+        if (document.activeElement !== $(`soc${i}`)) $(`soc${i}Value`).textContent = `${pack.socPercent.toFixed(1)} %`;
+    });
     setIfIdle($("house"), String(s.houseLoadW));
     if (document.activeElement !== $("solar")) $("solarValue").textContent = formatPower(s.solarW);
-    if (document.activeElement !== $("soc")) $("socValue").textContent = `${s.socPercent.toFixed(1)} %`;
     if (document.activeElement !== $("house")) $("houseValue").textContent = formatPower(s.houseLoadW);
 
     const charging = s.batteryW > 1;
@@ -43,6 +64,10 @@ socket.on("state", s => {
     $("clearSky").textContent = formatPower(s.clearSkyW);
     $("cloud").textContent = s.auto ? "Clear sky" : `${Math.round(s.cloudFactor * 100)} % of clear sky`;
     $("batterySpec").textContent = `${(s.batteryCapacityWh / 1000).toFixed(0)} kWh / ${formatPower(s.batteryMaxW)}`;
+    $("stringsStatus").innerHTML = s.strings.map(x => `${x.label}: ${formatPower(x.watts)}`).join("<br>");
+    $("packsStatus").innerHTML = s.packs
+        .map((p, i) => `${i + 1}: ${p.socPercent.toFixed(1)} % · ${p.watts > 1 ? "+" : ""}${formatPower(p.watts)}`)
+        .join("<br>");
     $("solarEnergy").textContent = `${s.solarExportedKWh.toFixed(3)} kWh`;
     $("batteryEnergy").textContent = `${s.batteryChargedKWh.toFixed(2)} / ${s.batteryDischargedKWh.toFixed(2)} kWh`;
     $("message").textContent = s.message || "–";

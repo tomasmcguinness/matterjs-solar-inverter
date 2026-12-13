@@ -16,11 +16,13 @@ const settings = new Settings<SolarSettings>(join(STORAGE_PATH, "simulator.json"
     manualSolarW: 3000,
     cloudFactor: 1,
     houseLoadW: 400,
-    batteryCapacityWh: 10_000,
-    batteryMaxW: 3000,
-    socPercent: 50,
+    packs: [
+        { capacityWh: 10_000, maxW: 3000, socPercent: 50, chargedWh: 0, dischargedWh: 0 },
+        { capacityWh: 5000, maxW: 2000, socPercent: 50, chargedWh: 0, dischargedWh: 0 },
+    ],
     speed: 1,
     solarExportedWh: 0,
+    stringExportedWh: [0, 0],
     batteryChargedWh: 0,
     batteryDischargedWh: 0,
 });
@@ -48,6 +50,7 @@ startWebServer(WEB_PORT, {
             case "setAuto": return solar.setAuto(Boolean(args.auto));
             case "setSolar": return solar.setSolar(Number(args.watts));
             case "setSoc": return solar.setSoc(Number(args.percent));
+            case "setPackSoc": return solar.setPackSoc(Number(args.index), Number(args.percent));
             case "setHouseLoad": return solar.setHouseLoad(Number(args.watts));
             case "setSpeed": return solar.setSpeed(Number(args.speed));
             case "factoryReset": return solar.factoryReset();

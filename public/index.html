@@ -119,10 +119,8 @@
                                     </div>
                                     <div class="form-text">Moving the slider switches to manual output and sets how cloudy the forecast is.</div>
                                 </div>
-                                <div class="col-12">
-                                    <label class="form-label d-flex justify-content-between" for="soc"><span>Battery charge</span><span id="socValue" class="fw-semibold">–</span></label>
-                                    <input id="soc" type="range" class="form-range" min="0" max="100" step="1">
-                                </div>
+                                <!-- One state-of-charge slider per battery pack, built from the first state update. -->
+                                <div id="packSliders" class="col-12 d-flex flex-column gap-4"></div>
                                 <div class="col-12">
                                     <label class="form-label d-flex justify-content-between" for="house"><span>House load</span><span id="houseValue" class="fw-semibold">–</span></label>
                                     <input id="house" type="range" class="form-range" min="0" max="6000" step="50">
@@ -141,6 +139,8 @@
                                 <div class="col-6 col-md-4"><div class="meta-label">Clear-sky output</div><div id="clearSky" class="meta-value">–</div></div>
                                 <div class="col-6 col-md-4"><div class="meta-label">Cloud factor</div><div id="cloud" class="meta-value">–</div></div>
                                 <div class="col-6 col-md-4"><div class="meta-label">Battery</div><div id="batterySpec" class="meta-value">–</div></div>
+                                <div class="col-6 col-md-4"><div class="meta-label">PV strings</div><div id="stringsStatus" class="meta-value">–</div></div>
+                                <div class="col-6 col-md-4"><div class="meta-label">Battery packs</div><div id="packsStatus" class="meta-value">–</div></div>
                                 <div class="col-6 col-md-4"><div class="meta-label">Solar generated</div><div id="solarEnergy" class="meta-value">–</div></div>
                                 <div class="col-6 col-md-4"><div class="meta-label">Battery in / out</div><div id="batteryEnergy" class="meta-value">–</div></div>
                                 <div class="col-12 col-md-4"><div class="meta-label">Last event</div><div id="message" class="meta-value">–</div></div>
